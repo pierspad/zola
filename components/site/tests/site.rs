@@ -1275,8 +1275,8 @@ build_search_index = false
 
     let tpl_dir = root.join("templates");
     std::fs::create_dir_all(&tpl_dir).unwrap();
-    std::fs::write(tpl_dir.join("index.html"), "{{ section.content | safe }}").unwrap();
-    std::fs::write(tpl_dir.join("page.html"), "{{ page.content | safe }}").unwrap();
+    std::fs::write(tpl_dir.join("index.html"), "{{ current.content | safe }}").unwrap();
+    std::fs::write(tpl_dir.join("page.html"), "{{ current.content | safe }}").unwrap();
 
     let static_dir = root.join("static");
     std::fs::create_dir_all(&static_dir).unwrap();
@@ -1362,8 +1362,8 @@ infer_updated_from_git = true
 
     let templates_dir = site_path.join("templates");
     std::fs::create_dir_all(&templates_dir).unwrap();
-    std::fs::write(templates_dir.join("index.html"), "{{ section.content | safe }}").unwrap();
-    std::fs::write(templates_dir.join("page.html"), "{{ page.content | safe }}").unwrap();
+    std::fs::write(templates_dir.join("index.html"), "{{ current.content | safe }}").unwrap();
+    std::fs::write(templates_dir.join("page.html"), "{{ current.content | safe }}").unwrap();
 
     // Page A: date in the past, no explicit updated -> should infer commit date
     std::fs::write(

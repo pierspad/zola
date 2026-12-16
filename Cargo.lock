@@ -4813,7 +4813,6 @@ dependencies = [
  "config",
  "content",
  "errors",
- "rayon",
  "serde",
  "tera",
 ]

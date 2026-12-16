@@ -52,7 +52,7 @@ pub struct Config {
 
     /// Whether to serialize page/section variables in the templates like it existed
     /// in Zola < 0.24
-    /// This 0.23 fork keeps existing themes working. Set false for current-only templates.
+    /// false by default, use `current` instead
     pub legacy_page_template: bool,
 
     /// The language used in the site. Defaults to "en"
@@ -464,7 +464,7 @@ impl Default for Config {
             title: None,
             description: None,
             theme: None,
-            legacy_page_template: true,
+            legacy_page_template: false,
             default_language: "en".to_string(),
             languages: BTreeMap::new(),
             generate_feeds: false,

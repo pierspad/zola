@@ -48,11 +48,11 @@ fn persistent_cache_tracks_links_asset_owners_and_failed_builds() {
     let root = temp.path();
     let config = "base_url='https://example.com'\n[link_checker]\ninternal_level='warn'\n";
     write(root, "config.toml", config);
-    write(root, "templates/page.html", "{{ page.content | safe }}");
+    write(root, "templates/page.html", "{{ current.content | safe }}");
     write(
         root,
         "templates/index.html",
-        "{% for p in section.pages %}{{ p.content | safe }}{% endfor %}",
+        "{% for p in current.pages %}{{ p.content | safe }}{% endfor %}",
     );
     write(root, "content/_index.md", "+++\n+++\n");
     write(
@@ -96,8 +96,8 @@ fn image_dependencies_track_decoded_traversal_missing_files_and_symlinks() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     write(root, "config.toml", "base_url='https://example.com'\n");
-    write(root, "templates/page.html", "{{ page.content | safe }}");
-    write(root, "templates/index.html", "{{ section.content | safe }}");
+    write(root, "templates/page.html", "{{ current.content | safe }}");
+    write(root, "templates/index.html", "{{ current.content | safe }}");
     write(root, "content/_index.md", "+++\n+++\n");
     write(
         root,
@@ -156,9 +156,9 @@ fn native_summary_cache_restores_metadata_and_rejects_dynamic_cutoffs() {
     write(
         root,
         "templates/page.html",
-        "{{ page.content | safe }}{{ page.summary | safe }}{% for h in page.toc %}{{ h.id }}{% endfor %}",
+        "{{ current.content | safe }}{{ current.summary | safe }}{% for h in current.toc %}{{ h.id }}{% endfor %}",
     );
-    write(root, "templates/index.html", "{{ section.content | safe }}");
+    write(root, "templates/index.html", "{{ current.content | safe }}");
     write(root, "content/_index.md", "+++\n+++\n");
     write(
         root,
@@ -197,7 +197,7 @@ fn deleting_last_image_variant_matches_fresh_full_and_incremental_builds() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         write(root, "config.toml", "base_url='https://example.com'\n");
-        write(root, "templates/index.html", "{{ section.content | safe }}");
+        write(root, "templates/index.html", "{{ current.content | safe }}");
         write(root, "content/_index.md", "+++\n+++\n");
         let image = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../test_site/content/posts/with-assets/zola.png");
@@ -220,7 +220,7 @@ fn deleting_last_image_variant_matches_fresh_full_and_incremental_builds() {
         write(root, "themes/sample/templates/page.html", "unused");
         write(root, &format!("themes/sample/static/{generated}"), "theme fallback");
         write(root, "themes/sample/static/processed_images/unrelated.txt", "keep");
-        write(root, "templates/page.html", "{{ page.content | safe }}");
+        write(root, "templates/page.html", "{{ current.content | safe }}");
         build(root, incremental).unwrap();
         let warm = manifest(root);
         assert_eq!(warm.get(&generated).unwrap(), b"theme fallback");
@@ -238,8 +238,8 @@ fn cache_memory_allowances_fall_back_without_changing_output() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     write(root, "config.toml", "base_url='https://example.com'\n");
-    write(root, "templates/page.html", "{{ page.content | safe }}");
-    write(root, "templates/index.html", "{{ section.content | safe }}");
+    write(root, "templates/page.html", "{{ current.content | safe }}");
+    write(root, "templates/index.html", "{{ current.content | safe }}");
     write(root, "content/_index.md", "+++\n+++\n# Home");
     for n in 0..24 {
         write(
@@ -280,7 +280,7 @@ fn unreadable_unused_cache_input_falls_back_to_full_build() {
     let root = temp.path();
     write(root, "config.toml", "base_url = \"https://example.com\"\ntheme = \"scratch\"\n");
     write(root, "content/_index.md", "+++\ntitle = \"Home\"\n+++\nHello\n");
-    write(root, "templates/index.html", "<main>{{ section.content | safe }}</main>");
+    write(root, "templates/index.html", "<main>{{ current.content | safe }}</main>");
     write(root, "themes/scratch/theme.toml", "[extra]\n");
     std::fs::create_dir_all(root.join("themes/scratch/templates")).unwrap();
     write(root, "themes/scratch/unused.txt", "unused fingerprint input");
@@ -324,7 +324,7 @@ index_format = "fuse_json"
     write(
         root,
         "templates/index.html",
-        r#"<main data-hash="{{ get_hash(path="custom.css", sha_type=256, base64=false) }}" data-generated="{{ get_hash(path="generated.css", sha_type=256, base64=false) }}" data-theme="{{ get_hash(path="shadow.css", sha_type=256, base64=false) }}" data-ignored="{{ get_hash(path="ignored.css", sha_type=256, base64=false) }}"><a href="{{ get_url(path="shadow.css", cachebust=true) }}">Shadow</a>{{ section.content | safe }}</main>"#,
+        r#"<main data-hash="{{ get_hash(path="custom.css", sha_type=256, base64=false) }}" data-generated="{{ get_hash(path="generated.css", sha_type=256, base64=false) }}" data-theme="{{ get_hash(path="shadow.css", sha_type=256, base64=false) }}" data-ignored="{{ get_hash(path="ignored.css", sha_type=256, base64=false) }}"><a href="{{ get_url(path="shadow.css", cachebust=true) }}">Shadow</a>{{ current.content | safe }}</main>"#,
     );
     write(root, "themes/scratch/theme.toml", "[extra]\n");
     std::fs::create_dir_all(root.join("themes/scratch/templates")).unwrap();
@@ -418,8 +418,8 @@ fn svg_geometry_changes_invalidate_markdown_without_forcing_browser_dimensions()
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     write(root, "config.toml", "base_url='https://example.com'\n");
-    write(root, "templates/page.html", "{{ page.content | safe }}");
-    write(root, "templates/index.html", "{{ section.content | safe }}");
+    write(root, "templates/page.html", "{{ current.content | safe }}");
+    write(root, "templates/index.html", "{{ current.content | safe }}");
     write(root, "content/_index.md", "+++\n+++\n");
     write(
         root,

@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use ahash::AHashMap;
-use rayon::prelude::*;
 use tera::{Tera, Value};
 
 use config::Config;
@@ -68,43 +67,28 @@ impl RenderCache {
         let mut cached_pages = AHashMap::with_capacity(library.pages.len());
         let mut pages_by_canonical: AHashMap<PathBuf, AHashMap<String, PathBuf>> = AHashMap::new();
 
-        let serialize = |page: &Page| CachedContent {
-            kind: page.kind(),
-            legacy: self
-                .serialize_page_section
-                .then(|| Value::from_serializable(&SerializingPage::new(page, library))),
-            current: Value::from_serializable(&SerializingCurrent::new(
-                page,
-                library,
-                vec![],
-                vec![],
-            )),
-            canonical: page.file.canonical.clone(),
-        };
-        // Avoid scheduling and staging allocations on small sites. For large
-        // sites, keep temporary storage bounded to one batch of page values.
-        let mut batch = Vec::new();
-        let mut pages = library.pages.iter().filter(|(_, p)| p.is_page());
-        loop {
-            batch.clear();
-            batch.extend(pages.by_ref().take(1024));
-            if batch.is_empty() {
-                break;
-            }
-            if batch.len() >= 256 && rayon::current_num_threads() > 1 {
-                cached_pages.par_extend(
-                    batch.par_iter().map(|&(path, page)| (path.clone(), serialize(page))),
-                );
-            } else {
-                cached_pages
-                    .extend(batch.iter().map(|&(path, page)| (path.clone(), serialize(page))));
-            }
-            for &(path, page) in &batch {
-                pages_by_canonical
-                    .entry(page.file.canonical.clone())
-                    .or_default()
-                    .insert(page.lang.clone(), path.clone());
-            }
+        // First pass: serialize all pages without siblings
+        for (path, page) in library.pages.iter().filter(|(_, x)| x.is_page()) {
+            cached_pages.insert(
+                path.clone(),
+                CachedContent {
+                    kind: page.kind(),
+                    legacy: self
+                        .serialize_page_section
+                        .then(|| Value::from_serializable(&SerializingPage::new(page, library))),
+                    current: Value::from_serializable(&SerializingCurrent::new(
+                        page,
+                        library,
+                        vec![],
+                        vec![],
+                    )),
+                    canonical: page.file.canonical.clone(),
+                },
+            );
+            pages_by_canonical
+                .entry(page.file.canonical.clone())
+                .or_default()
+                .insert(page.lang.clone(), path.clone());
         }
         inject_siblings(&mut cached_pages, library.pages.values().filter(|p| p.is_page()));
 

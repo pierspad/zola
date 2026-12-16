@@ -59,6 +59,7 @@ variant = {i % 3}
 
 def generate(root, pages):
     write(root, "config.toml", '''base_url = "https://release.example.com"
+legacy_page_template = true
 title = "Release field journal"
 compile_sass = true
 build_search_index = true

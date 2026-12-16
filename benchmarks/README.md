@@ -340,8 +340,8 @@ actual output sizes and remaining search/browser limits are recorded in
 
 ## Comparing unified content with existing themes
 
-This fork defaults to `legacy_page_template = true` so existing 0.23 themes
-can still use `page` and `section`. It also builds the new `current` value.
+Enable `legacy_page_template = true` explicitly so existing 0.23 themes
+can still use `page` and `section`. This also builds the new `current` value.
 For a memory comparison, use the same release binary and a fixture that only
 uses `current` in templates and Markdown. Toggle the top-level setting between
 `true` and `false`. Check the rendered output before comparing peak RSS.
