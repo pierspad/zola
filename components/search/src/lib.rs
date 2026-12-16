@@ -161,51 +161,28 @@ struct IndexItem<'a> {
 /// Collect all pages and sections which should be included in the search index
 /// of a given language.
 fn collect_index_items<'a>(lang: &str, library: &'a Library) -> Vec<IndexItem<'a>> {
-    let mut items: HashMap<&str, IndexItem> = HashMap::new();
-    for (_, section) in &library.sections {
-        if section.lang != lang {
-            continue;
-        }
-        if !section.meta.in_search_index {
-            continue;
-        }
-
-        if section.meta.redirect_to.is_none() && !section.hidden {
-            items.insert(
-                &section.permalink,
-                IndexItem {
-                    url: &section.permalink,
-                    title: &section.meta.title,
-                    datetime: &None,
-                    description: &section.meta.description,
-                    content: &section.content,
-                    path: &section.path,
-                    toc: &section.toc,
-                    taxonomies: None,
-                },
-            );
-        }
-
-        for page in &section.pages {
-            let page = &library.pages[page];
-            if page.meta.in_search_index {
-                items.insert(
-                    &page.permalink,
-                    IndexItem {
-                        url: &page.permalink,
-                        title: &page.meta.title,
-                        datetime: &page.meta.datetime,
-                        description: &page.meta.description,
-                        content: &page.content,
-                        path: &page.path,
-                        toc: &page.toc,
-                        taxonomies: Some(&page.meta.taxonomies),
-                    },
-                );
-            }
-        }
-    }
-    items.into_values().collect()
+    library
+        .pages
+        .values()
+        .filter(|p| {
+            p.lang == lang
+                && p.in_search_index
+                && p.meta.render
+                && !p.hidden
+                && p.meta.redirect_to.is_none()
+        })
+        .map(|p| IndexItem {
+            url: &p.permalink,
+            title: &p.meta.title,
+            datetime: &p.meta.datetime,
+            description: &p.meta.description,
+            content: &p.content,
+            path: &p.path,
+            toc: &p.toc,
+            taxonomies: (p.is_page() || !p.meta.taxonomies.is_empty())
+                .then_some(&p.meta.taxonomies),
+        })
+        .collect()
 }
 
 #[cfg(test)]

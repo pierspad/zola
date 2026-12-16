@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use ahash::AHashMap;
@@ -6,14 +7,19 @@ use tera::{Tera, Value};
 
 use config::Config;
 use content::{
-    Library, SerializedTaxonomy, SerializedTaxonomyTerm, SerializingPage, SerializingSection,
-    Taxonomy,
+    Kind, Library, Page, SerializedTaxonomy, SerializedTaxonomyTerm, SerializingCurrent,
+    SerializingPage, SerializingSection, Taxonomy,
 };
 
 /// Cached page/section: serialized value + canonical path for translation lookups
 #[derive(Debug, Clone)]
 pub struct CachedContent {
-    pub value: Value,
+    pub kind: Kind,
+    /// The old value
+    /// TODO: will be removed in a few versions
+    pub legacy: Option<Value>,
+    /// The new value
+    pub current: Value,
     pub canonical: PathBuf,
 }
 
@@ -34,17 +40,15 @@ pub struct CachedTaxonomy {
 #[derive(Debug, Clone, Default)]
 pub struct RenderCache {
     pub pages: AHashMap<PathBuf, CachedContent>,
-    pub sections: AHashMap<PathBuf, CachedContent>,
     /// canonical path -> (lang -> file path)
     pub pages_by_canonical: AHashMap<PathBuf, AHashMap<String, PathBuf>>,
-    /// canonical path -> (lang -> file path)
-    pub sections_by_canonical: AHashMap<PathBuf, AHashMap<String, PathBuf>>,
     /// Serialized config per language
     pub configs: AHashMap<String, Value>,
     /// Cached taxonomies: lang -> (taxonomy_slug -> CachedTaxonomy)
     pub taxonomies: AHashMap<String, AHashMap<String, CachedTaxonomy>>,
     /// Aliases for taxos: lang -> (taxonomy name -> taxonomy slug)
     pub taxo_name_to_slug: AHashMap<String, AHashMap<String, String>>,
+    pub serialize_page_section: bool,
 }
 
 impl RenderCache {
@@ -56,140 +60,113 @@ impl RenderCache {
             .map(|lang| (lang.clone(), Value::from_serializable(&config.serialize(lang))))
             .collect();
         c.configs = configs;
+        c.serialize_page_section = config.legacy_page_template;
         c
     }
 
     pub fn build(&mut self, library: &Library, taxonomies: &[Taxonomy], tera: &Tera) {
-        // First pass: serialize all pages without siblings in parallel
-        let serialized_pages: Vec<(&PathBuf, &content::Page, Value)> = library
-            .pages
-            .par_iter()
-            .map(|(path, page)| {
-                (path, page, Value::from_serializable(&SerializingPage::new(page, library)))
-            })
-            .collect();
-        let mut pages = AHashMap::with_capacity(serialized_pages.len());
-        let mut pages_by_canonical = AHashMap::<PathBuf, AHashMap<String, PathBuf>>::new();
-        for (path, page, value) in serialized_pages {
-            pages.insert(
-                path.clone(),
-                CachedContent { value, canonical: page.file.canonical.clone() },
-            );
-            pages_by_canonical
-                .entry(page.file.canonical.clone())
-                .or_default()
-                .insert(page.lang.clone(), path.clone());
-        }
+        let mut cached_pages = AHashMap::with_capacity(library.pages.len());
+        let mut pages_by_canonical: AHashMap<PathBuf, AHashMap<String, PathBuf>> = AHashMap::new();
 
-        // Second pass: inject sibling Values from cache
-        // Collect siblings first to avoid borrow issues
-        let siblings: Vec<_> = library
-            .pages
-            .iter()
-            .filter_map(|(path, page)| {
-                let lower = page.lower.as_ref().and_then(|p| pages.get(p)).map(|c| c.value.clone());
-                let higher =
-                    page.higher.as_ref().and_then(|p| pages.get(p)).map(|c| c.value.clone());
-                if lower.is_some() || higher.is_some() {
-                    Some((path.clone(), lower, higher))
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        for (path, lower, higher) in siblings {
-            if let Some(mut cached) = pages.remove(&path) {
-                let new_value = match cached.value.into_map() {
-                    Some(mut map) => {
-                        if let Some(lower_val) = lower {
-                            map.insert("lower".into(), lower_val);
-                        }
-                        if let Some(higher_val) = higher {
-                            map.insert("higher".into(), higher_val);
-                        }
-                        Value::from(map)
-                    }
-                    None => unreachable!("serialized page should always be a map"),
-                };
-                cached.value = new_value;
-                pages.insert(path, cached);
+        let serialize = |page: &Page| CachedContent {
+            kind: page.kind(),
+            legacy: self
+                .serialize_page_section
+                .then(|| Value::from_serializable(&SerializingPage::new(page, library))),
+            current: Value::from_serializable(&SerializingCurrent::new(
+                page,
+                library,
+                vec![],
+                vec![],
+            )),
+            canonical: page.file.canonical.clone(),
+        };
+        // Avoid scheduling and staging allocations on small sites. For large
+        // sites, keep temporary storage bounded to one batch of page values.
+        let mut batch = Vec::new();
+        let mut pages = library.pages.iter().filter(|(_, p)| p.is_page());
+        loop {
+            batch.clear();
+            batch.extend(pages.by_ref().take(1024));
+            if batch.is_empty() {
+                break;
+            }
+            if batch.len() >= 256 && rayon::current_num_threads() > 1 {
+                cached_pages.par_extend(
+                    batch.par_iter().map(|&(path, page)| (path.clone(), serialize(page))),
+                );
+            } else {
+                cached_pages
+                    .extend(batch.iter().map(|&(path, page)| (path.clone(), serialize(page))));
+            }
+            for &(path, page) in &batch {
+                pages_by_canonical
+                    .entry(page.file.canonical.clone())
+                    .or_default()
+                    .insert(page.lang.clone(), path.clone());
             }
         }
+        inject_siblings(&mut cached_pages, library.pages.values().filter(|p| p.is_page()));
 
-        let serialized_sections: Vec<(&PathBuf, &content::Section, Value)> = library
-            .sections
-            .par_iter()
-            .map(|(path, section)| {
-                // Look up cached page values
-                let section_pages: Vec<Value> = section
+        // To be able to use Value everywhere including subsections, we start from the deepest
+        // sections and then go up
+        let mut by_depth: BTreeMap<usize, Vec<&Page>> = BTreeMap::new();
+        for section in library.pages.values().filter(|p| p.is_section()) {
+            by_depth.entry(section.file.components.len()).or_default().push(section);
+        }
+        // .values() is sorted by keys on BTreeMaps
+        for sections in by_depth.values().rev() {
+            for section in sections {
+                let old_pages: Vec<Value> = if self.serialize_page_section {
+                    section
+                        .pages
+                        .iter()
+                        .filter_map(|p| cached_pages.get(p).and_then(|c| c.legacy.clone()))
+                        .collect()
+                } else {
+                    vec![]
+                };
+                let current_pages: Vec<Value> = section
                     .pages
                     .iter()
-                    .filter_map(|p| pages.get(p).map(|c| c.value.clone()))
+                    .filter_map(|p| cached_pages.get(p).map(|c| c.current.clone()))
                     .collect();
-                (
-                    path,
-                    section,
-                    Value::from_serializable(&SerializingSection::new(
-                        section,
-                        library,
-                        section_pages,
-                    )),
-                )
-            })
-            .collect();
-        let mut sections = AHashMap::with_capacity(serialized_sections.len());
-        let mut sections_by_canonical = AHashMap::<PathBuf, AHashMap<String, PathBuf>>::new();
-        for (path, section, value) in serialized_sections {
-            sections.insert(
-                path.clone(),
-                CachedContent { value, canonical: section.file.canonical.clone() },
-            );
-            sections_by_canonical
-                .entry(section.file.canonical.clone())
-                .or_default()
-                .insert(section.lang.clone(), path.clone());
-        }
+                let subsections: Vec<Value> = section
+                    .subsections
+                    .iter()
+                    .filter_map(|p| cached_pages.get(p).map(|c| c.current.clone()))
+                    .collect();
 
-        // Second pass for sections: inject sibling subsection Values
-        let section_siblings: Vec<_> = library
-            .sections
-            .iter()
-            .filter_map(|(path, section)| {
-                let lower =
-                    section.lower.as_ref().and_then(|p| sections.get(p)).map(|c| c.value.clone());
-                let higher =
-                    section.higher.as_ref().and_then(|p| sections.get(p)).map(|c| c.value.clone());
-                if lower.is_some() || higher.is_some() {
-                    Some((path.clone(), lower, higher))
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        for (path, lower, higher) in section_siblings {
-            if let Some(mut cached) = sections.remove(&path) {
-                let new_value = match cached.value.into_map() {
-                    Some(mut map) => {
-                        if let Some(lower_val) = lower {
-                            map.insert("lower".into(), lower_val);
-                        }
-                        if let Some(higher_val) = higher {
-                            map.insert("higher".into(), higher_val);
-                        }
-                        Value::from(map)
-                    }
-                    None => unreachable!("serialized section should always be a map"),
-                };
-                cached.value = new_value;
-                sections.insert(path, cached);
+                cached_pages.insert(
+                    section.file.path.clone(),
+                    CachedContent {
+                        kind: section.kind(),
+                        legacy: self.serialize_page_section.then(|| {
+                            Value::from_serializable(&SerializingSection::new(
+                                section, library, old_pages,
+                            ))
+                        }),
+                        current: Value::from_serializable(&SerializingCurrent::new(
+                            section,
+                            library,
+                            current_pages,
+                            subsections,
+                        )),
+                        canonical: section.file.canonical.clone(),
+                    },
+                );
+                pages_by_canonical
+                    .entry(section.file.canonical.clone())
+                    .or_default()
+                    .insert(section.lang.clone(), section.file.path.clone());
             }
+            // siblings are on the same depth by definition
+            inject_siblings(&mut cached_pages, sections.iter().copied());
         }
 
         let mut taxonomies_slug: AHashMap<_, AHashMap<_, _>> = AHashMap::new();
         let cached_taxonomies: Vec<(_, _, _, _)> = taxonomies
-            .par_iter()
+            .iter()
             .map(|t| {
                 // Check for custom templates (None = use default, avoids allocation)
                 let single_tpl = format!("{}/single.html", t.kind.name);
@@ -197,27 +174,20 @@ impl RenderCache {
                 let single_template = tera.contains_template(&single_tpl).then_some(single_tpl);
                 let list_template = tera.contains_template(&list_tpl).then_some(list_tpl);
 
-                // Serialize all terms in parallel using cached page values
-                let serialized_pairs: Vec<(String, Value, SerializedTaxonomyTerm<'_>)> = t
-                    .items
-                    .par_iter()
-                    .map(|term| {
-                        let term_pages: Vec<Value> = term
-                            .pages
-                            .iter()
-                            .filter_map(|p| pages.get(p).map(|c| c.value.clone()))
-                            .collect();
-                        let serialized_term =
-                            SerializedTaxonomyTerm::from_item_with_pages(term, term_pages);
-                        let term_val = Value::from_serializable(&serialized_term);
-                        (term.slug.clone(), term_val, serialized_term)
-                    })
-                    .collect();
+                // Serialize all terms using cached page values
+                let mut terms = AHashMap::with_capacity(t.items.len());
+                let mut serialized_terms = Vec::with_capacity(t.items.len());
+                for term in &t.items {
+                    // Look up pre-cached page values
+                    let term_pages: Vec<Value> = term
+                        .pages
+                        .iter()
+                        .filter_map(|p| cached_pages.get(p).map(|c| c.current.clone()))
+                        .collect();
 
-                let mut terms = AHashMap::with_capacity(serialized_pairs.len());
-                let mut serialized_terms = Vec::with_capacity(serialized_pairs.len());
-                for (slug, term_val, serialized_term) in serialized_pairs {
-                    terms.insert(slug, term_val);
+                    let serialized_term =
+                        SerializedTaxonomyTerm::from_item_with_pages(term, term_pages);
+                    terms.insert(term.slug.clone(), Value::from_serializable(&serialized_term));
                     serialized_terms.push(serialized_term);
                 }
 
@@ -249,10 +219,8 @@ impl RenderCache {
             },
         );
 
-        self.pages = pages;
-        self.sections = sections;
+        self.pages = cached_pages;
         self.pages_by_canonical = pages_by_canonical;
-        self.sections_by_canonical = sections_by_canonical;
         self.taxonomies = taxonomies;
         self.taxo_name_to_slug = taxonomies_slug;
     }
@@ -263,5 +231,48 @@ impl RenderCache {
             return Some(terms);
         }
         taxonomies.get(self.taxo_name_to_slug.get(lang)?.get(kind)?)
+    }
+}
+
+fn inject_siblings<'a>(
+    cache: &mut AHashMap<PathBuf, CachedContent>,
+    items: impl Iterator<Item = &'a Page>,
+) {
+    let siblings: Vec<_> = items
+        .filter_map(|p| {
+            let lower = p.lower.as_ref().and_then(|x| cache.get(x));
+            let higher = p.higher.as_ref().and_then(|x| cache.get(x));
+            if lower.is_none() && higher.is_none() {
+                return None;
+            }
+            Some((
+                p.file.path.clone(),
+                lower.map(|c| (c.legacy.clone(), c.current.clone())),
+                higher.map(|c| (c.legacy.clone(), c.current.clone())),
+            ))
+        })
+        .collect();
+
+    let insert_siblings = |value: &Value, lower: Option<Value>, higher: Option<Value>| {
+        let mut map = value.clone().into_map().expect("serialized content is a map");
+        if let Some(v) = lower {
+            map.insert("lower".into(), v);
+        }
+        if let Some(v) = higher {
+            map.insert("higher".into(), v);
+        }
+        Value::from(map)
+    };
+
+    for (path, lower, higher) in siblings {
+        let Some(cached) = cache.get_mut(&path) else { continue };
+        let (lower_legacy, lower_current) = lower.unzip();
+        let (higher_legacy, higher_current) = higher.unzip();
+
+        if let Some(legacy) = &cached.legacy {
+            cached.legacy =
+                Some(insert_siblings(legacy, lower_legacy.flatten(), higher_legacy.flatten()));
+        }
+        cached.current = insert_siblings(&cached.current, lower_current, higher_current);
     }
 }

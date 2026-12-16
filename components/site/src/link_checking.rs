@@ -23,17 +23,11 @@ pub fn check_internal_links_with_anchors(site: &Site) -> Vec<String> {
     log::info!("Checking all internal links with anchors.");
 
     // Chain all internal links, from both sections and pages.
-    let page_links = site
+    let all_links = site
         .library
         .pages
         .values()
         .flat_map(|p| p.internal_links.iter().map(move |l| (&p.file.path, l)));
-    let section_links = site
-        .library
-        .sections
-        .values()
-        .flat_map(|p| p.internal_links.iter().map(move |l| (&p.file.path, l)));
-    let all_links = page_links.chain(section_links);
 
     // Group links by target markdown file and anchor:
     // md_path -> (anchor -> Vec<page_path>)
@@ -70,39 +64,18 @@ pub fn check_internal_links_with_anchors(site: &Site) -> Vec<String> {
             }
 
             let mut faulty = Vec::new();
-            // NOTE: This will also match _index.foobar.md where foobar is not a language
-            // as well as any other string containing "_index." which is now referenced as
-            // unsupported page path in the docs.
-            if md_path.contains("_index.") {
-                let section = site.library.sections.get(&full_path).unwrap_or_else(|| {
-                    let first_page = anchors.values().next().and_then(|v| v.first()).unwrap();
-                    panic!(
-                        "Couldn't find section {} in check_internal_links_with_anchors from page {:?}",
-                        md_path,
-                        first_page.strip_prefix(&site.base_path).unwrap()
-                    )
-                });
-                for (&anchor, pages) in anchors {
-                    if !section.has_anchor(anchor) {
-                        for page_path in pages {
-                            faulty.push((*page_path, *md_path, anchor));
-                        }
-                    }
-                }
-            } else {
-                let page = site.library.pages.get(&full_path).unwrap_or_else(|| {
-                    let first_page = anchors.values().next().and_then(|v| v.first()).unwrap();
-                    panic!(
-                        "Couldn't find page {} in check_internal_links_with_anchors from page {:?}",
-                        md_path,
-                        first_page.strip_prefix(&site.base_path).unwrap()
-                    )
-                });
-                for (&anchor, pages) in anchors {
-                    if !(page.has_anchor(anchor) || page.has_anchor_id(anchor)) {
-                        for page_path in pages {
-                            faulty.push((*page_path, *md_path, anchor));
-                        }
+            let page = site.library.pages.get(&full_path).unwrap_or_else(|| {
+                let first_page = anchors.values().next().and_then(|v| v.first()).unwrap();
+                panic!(
+                    "Couldn't find page {} in check_internal_links_with_anchors from page {:?}",
+                    md_path,
+                    first_page.strip_prefix(&site.base_path).unwrap()
+                )
+            });
+            for (&anchor, pages) in anchors {
+                if !(page.has_anchor(anchor) || page.has_anchor_id(anchor)) {
+                    for page_path in pages {
+                        faulty.push((*page_path, *md_path, anchor));
                     }
                 }
             }
@@ -171,9 +144,8 @@ pub fn check_external_links(site: &Site) -> Vec<String> {
     let ignored_files_globset = site.config.link_checker.ignored_files_globset.as_ref().unwrap();
 
     let page_links = site.library.pages.values().map(|p| (&p.file.path, &p.external_links));
-    let section_links = site.library.sections.values().map(|s| (&s.file.path, &s.external_links));
 
-    for (file_path, links) in page_links.chain(section_links) {
+    for (file_path, links) in page_links {
         for link in links {
             if should_skip_by_prefix(link, &site.config.link_checker.skip_prefixes)
                 || should_skip_by_file(file_path, ignored_files_globset)

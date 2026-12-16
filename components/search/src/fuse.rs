@@ -71,30 +71,35 @@ pub fn build_index(lang: &str, library: &Library, config: &Search) -> Result<Str
 mod tests {
     use super::*;
     use config::Config;
-    use content::{Page, Section};
+    use content::{Kind, Page};
     use std::path::PathBuf;
     use time::OffsetDateTime;
     use utils::table_of_contents::Heading;
 
     fn create_test_library() -> Library {
-        let config = Config::default();
+        let config = Config::parse(
+            r#"base_url = "https://example.com"
+taxonomies = [{name="tags"}, {name="categories"}]"#,
+        )
+        .unwrap();
         let mut library = Library::new(&config);
 
-        let mut section = Section::default();
+        let mut section = Page::default();
+        section.file.kind = Kind::Section;
         section.file.path = PathBuf::from("content/_index.md");
         section.permalink = "http://example.com/".to_string();
         section.lang = "en".to_string();
         section.meta.title = Some("Home".to_string());
-        section.meta.in_search_index = true;
-        section.meta.render = false;
+        section.in_search_index = true;
+        section.meta.render = true;
 
         let mut page = Page::default();
         page.file.path = PathBuf::from("content/first.md");
         page.permalink = "http://example.com/first/".to_string();
         page.lang = "en".to_string();
         page.meta.title = Some("First Page".to_string());
-        page.meta.in_search_index = true;
-        page.meta.render = false;
+        page.in_search_index = true;
+        page.meta.render = true;
         page.meta.datetime = Some(OffsetDateTime::parse("2023-01-31T00:00:00Z", &Rfc3339).unwrap());
         page.toc = vec![
             Heading {
@@ -114,8 +119,8 @@ mod tests {
         page.meta.taxonomies = taxonomies;
 
         section.pages.push(page.file.path.clone());
-        library.insert_section(section);
-        library.insert_page(page);
+        library.insert(section);
+        library.insert(page);
 
         library
     }

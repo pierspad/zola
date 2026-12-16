@@ -337,3 +337,19 @@ python3 benchmarks/matrix.py --prepare-only --output benchmarks/results/prepared
 Final post-fix checks, symmetric personal inputs, exact source-image proof scope,
 actual output sizes and remaining search/browser limits are recorded in
 [FINAL_VERIFICATION.md](FINAL_VERIFICATION.md).
+
+## Comparing unified content with existing themes
+
+This fork defaults to `legacy_page_template = true` so existing 0.23 themes
+can still use `page` and `section`. It also builds the new `current` value.
+For a memory comparison, use the same release binary and a fixture that only
+uses `current` in templates and Markdown. Toggle the top-level setting between
+`true` and `false`. Check the rendered output before comparing peak RSS.
+The field journal fixture uses legacy variables and cannot be switched as-is.
+
+Measure full builds and unchanged incremental builds separately. Prime the
+image cache for both and run one extra incremental build to populate the
+Markdown cache after changing the executable or configuration. Compare the
+median elapsed time and peak RSS with the same thread count. Small sites can
+spend more time fingerprinting dependencies and reading cache entries than
+rendering the original Markdown.

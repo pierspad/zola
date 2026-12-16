@@ -210,7 +210,7 @@ impl MarkdownCache {
         inputs.insert("engine".into(), file_digest(&std::env::current_exe()?)?.into_bytes());
         inputs.insert(
             "version".to_owned(),
-            concat!("render-v2-", env!("CARGO_PKG_VERSION")).as_bytes().to_vec(),
+            concat!("render-v2-unified-", env!("CARGO_PKG_VERSION")).as_bytes().to_vec(),
         );
         inputs.insert("markdown".into(), stable_bytes(&site.config.markdown)?);
         inputs.insert("slugify".into(), stable_bytes(&site.config.slugify)?);
@@ -349,6 +349,7 @@ impl MarkdownCache {
             stable_bytes(&(
                 &self.fingerprint,
                 &page.raw_content,
+                &page.meta.redirect_to,
                 &page.file.relative,
                 &page.permalink,
                 &page.lang,
@@ -438,7 +439,8 @@ impl MarkdownCache {
             stable_bytes(&(
                 &self.fingerprint,
                 template,
-                &site.cache.pages.get(&page.file.path)?.value,
+                &site.cache.pages.get(&page.file.path)?.current,
+                &site.cache.pages.get(&page.file.path)?.legacy,
                 &site.cache.configs.get(&page.lang)?,
                 &page.permalink,
                 &page.path,

@@ -115,9 +115,6 @@ fn test_external_links_dedup_and_errors() {
     for page in library.pages.values_mut() {
         page.external_links.clear();
     }
-    for sec in library.sections.values_mut() {
-        sec.external_links.clear();
-    }
 
     // Use local mock server URL across 3 different pages
     let broken_url = format!("http://127.0.0.1:{}/broken-link", port);
